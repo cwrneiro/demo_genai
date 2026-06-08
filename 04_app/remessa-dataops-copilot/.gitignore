@@ -1,0 +1,21 @@
+.DS_Store
+node_modules/
+client/dist/
+dist/
+build/
+# Ship the PREBUILT artifact so the app deploys with no local Node build.
+# Re-include the build outputs (dir first — no trailing slash — then contents).
+!dist
+!dist/**
+!client/dist
+!client/dist/**
+.env
+.databricks/
+.smoke-test/
+test-results/
+playwright-report/
+*.log
+stream.out
+
+# Auto-generated types (endpoint-specific, varies per developer)
+shared/appkit-types/serving.d.ts

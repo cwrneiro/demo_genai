@@ -1,0 +1,34 @@
+# =============================================================================
+# SDP medallion pipeline (Lakeflow Spark Declarative Pipelines, serverless)
+# -----------------------------------------------------------------------------
+# Bronze -> Silver -> Gold medallion for Remessa transactions. Modern SDP syntax
+# (from pyspark import pipelines as dp; create_auto_cdc_flow SCD2; CLUSTER BY).
+# Produces gold.fact_transactions, gold.dim_customers (SCD2), gold.dim_beneficiaries
+# (SCD2), gold.fx_rates, gold.daily_corridor_volume (MV).
+#
+# Name is the canonical `remessa_medallion` because the agent's
+# ops.pipeline_status() tool resolves the pipeline by this exact name. If a
+# pipeline already exists in the target workspace, bind it before deploy instead
+# of recreating it.
+# =============================================================================
+resources:
+  pipelines:
+    remessa_medallion:
+      name: remessa_medallion
+      catalog: ${var.catalog}
+      schema: gold          # root/default schema; tables are fully-qualified bronze.*/silver.*/gold.*
+      # Surfaced to the transformation code as spark.conf.get("remessa.catalog"),
+      # so bronze/silver/gold write to ${var.catalog} without source edits.
+      configuration:
+        remessa.catalog: ${var.catalog}
+      serverless: true
+      photon: true
+      channel: CURRENT
+      continuous: false
+      development: true
+      libraries:
+        - glob:
+            include: ../01_data_engineering/transformations/**
+      permissions:
+        - level: CAN_VIEW
+          group_name: users

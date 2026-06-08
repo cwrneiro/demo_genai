@@ -1,0 +1,21 @@
+# Databricks Apps runtime config.
+# The AppKit server plugin binds DATABRICKS_APP_PORT automatically (never 8080).
+command: ['npm', 'run', 'start']
+
+env:
+  # Two-app architecture: the chat UI calls the headless `remessa-agent-backend`
+  # App's /invocations. REQUIRED — set this to the deployed backend app URL
+  # (`databricks apps get remessa-agent-backend`) BEFORE deploying this UI.
+  - name: AGENT_BACKEND_URL
+    value: 'https://<remessa-agent-backend-app-url>'
+  # Fallback only: if AGENT_BACKEND_URL is unset, real-agent.ts calls a Model
+  # Serving endpoint by this name. The two-app setup does NOT deploy one, so this
+  # is inert unless you separately stand up a serving endpoint. (The serving()
+  # plugin alias `copilot` resolves from here; the Haiku title model is separate.)
+  - name: DATABRICKS_SERVING_ENDPOINT_NAME
+    value: 'remessa_dataops_copilot'
+  # Lakebase: PGHOST/PGDATABASE/PGUSER/PGPORT/PGSSLMODE are auto-injected by the
+  # `postgres` app resource; the endpoint path must be wired explicitly so the
+  # plugin can mint OAuth credentials.
+  - name: LAKEBASE_ENDPOINT
+    valueFrom: postgres

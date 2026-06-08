@@ -1,0 +1,24 @@
+# =============================================================================
+# Model Serving endpoint — NOT USED in the default (two-app) architecture.
+# -----------------------------------------------------------------------------
+# The agent is hosted by the `remessa-agent-backend` App (see 04_app/), not on a
+# Model Serving endpoint, so the `remessa_setup` job no longer deploys one.
+#
+# This file is kept only to document the ALTERNATIVE Model-Serving path: there the
+# endpoint `remessa_dataops_copilot` would be owned by MLflow
+# `databricks.agents.deploy()` (via 03_agent/agent/deploy.py), which manages the
+# endpoint/review-app/auth/scale itself — a DAB `model_serving_endpoints` resource
+# of the same name would CONFLICT, so it stays intentionally undefined here.
+# =============================================================================
+# (intentionally empty - two-app setup hosts the agent in an App, not on Model Serving)
+#
+# resources:
+#   model_serving_endpoints:
+#     remessa_dataops_copilot:
+#       name: remessa_dataops_copilot
+#       config:
+#         served_entities:
+#           - entity_name: ${var.catalog}.agents.dataops_copilot
+#             entity_version: "1"
+#             scale_to_zero_enabled: true
+#             workload_size: Small

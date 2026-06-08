@@ -1,0 +1,1029 @@
+{
+  "datasets": [
+    {
+      "name": "ds1_kpi_month",
+      "displayName": "Corridor economics — current month KPIs",
+      "queryLines": [
+        "SELECT MEASURE(`Total Volume`) AS total_volume, ",
+        "MEASURE(`Txn Count`) AS txn_count, ",
+        "MEASURE(`Approval Rate`) AS approval_rate, ",
+        "MEASURE(`Active Customers`) AS active_customers, ",
+        "MEASURE(`Avg FX Spread`) AS avg_fx_spread ",
+        "FROM dataops_catalog.metrics.transactions_metrics ",
+        "WHERE `Transaction Month` = date_trunc('MONTH', current_date()) "
+      ]
+    },
+    {
+      "name": "ds1b_kpi_today",
+      "displayName": "Corridor economics — latest day KPIs",
+      "queryLines": [
+        "SELECT MEASURE(`Total Volume`) AS total_volume, ",
+        "MEASURE(`Txn Count`) AS txn_count, ",
+        "MEASURE(`Approval Rate`) AS approval_rate, ",
+        "MEASURE(`Active Customers`) AS active_customers ",
+        "FROM dataops_catalog.metrics.transactions_metrics ",
+        "WHERE `Transaction Date` = (SELECT MAX(`Transaction Date`) FROM dataops_catalog.metrics.transactions_metrics) "
+      ]
+    },
+    {
+      "name": "ds2_volume_corridor_daily",
+      "displayName": "Volume by corridor (daily, 30d)",
+      "queryLines": [
+        "SELECT `Transaction Date` AS transaction_date, ",
+        "`Corridor` AS corridor, ",
+        "MEASURE(`Total Volume`) AS total_volume, ",
+        "MEASURE(`Txn Count`) AS txn_count ",
+        "FROM dataops_catalog.metrics.transactions_metrics ",
+        "WHERE `Transaction Date` >= current_date() - INTERVAL 30 DAYS ",
+        "GROUP BY `Transaction Date`, `Corridor` ",
+        "ORDER BY `Transaction Date` "
+      ]
+    },
+    {
+      "name": "ds3_approval_corridor_type",
+      "displayName": "Approval rate by corridor & customer type",
+      "queryLines": [
+        "SELECT `Corridor` AS corridor, ",
+        "`Customer Type` AS customer_type, ",
+        "MEASURE(`Approval Rate`) AS approval_rate, ",
+        "MEASURE(`Txn Count`) AS txn_count ",
+        "FROM dataops_catalog.metrics.transactions_metrics ",
+        "GROUP BY `Corridor`, `Customer Type` ",
+        "ORDER BY approval_rate ASC "
+      ]
+    },
+    {
+      "name": "ds4_fx_spread_month",
+      "displayName": "FX spread trend by month",
+      "queryLines": [
+        "SELECT `Transaction Month` AS transaction_month, ",
+        "`Corridor` AS corridor, ",
+        "MEASURE(`Avg FX Spread`) AS avg_fx_spread ",
+        "FROM dataops_catalog.metrics.transactions_metrics ",
+        "GROUP BY `Transaction Month`, `Corridor` ",
+        "ORDER BY `Transaction Month` "
+      ]
+    },
+    {
+      "name": "ds5_drift",
+      "displayName": "Columns with significant drift",
+      "queryLines": [
+        "SELECT window.start AS window_start, ",
+        "column_name, ",
+        "drift_type, ",
+        "js_distance, ",
+        "tv_distance, ",
+        "l_infinity_distance ",
+        "FROM dataops_catalog.monitoring.fact_transactions_drift_metrics ",
+        "WHERE drift_type = 'CONSECUTIVE' ",
+        "AND column_name IN ('status','corridor') ",
+        "AND js_distance IS NOT NULL ",
+        "ORDER BY window.start DESC, js_distance DESC "
+      ]
+    },
+    {
+      "name": "ds6_count_delta",
+      "displayName": "Load completeness — count delta over time",
+      "queryLines": [
+        "SELECT window.start AS window_start, ",
+        "count_delta ",
+        "FROM dataops_catalog.monitoring.fact_transactions_drift_metrics ",
+        "WHERE column_name = 'status' ",
+        "AND drift_type = 'CONSECUTIVE' ",
+        "ORDER BY window_start "
+      ]
+    },
+    {
+      "name": "ds7_recent_runs",
+      "displayName": "Recent runs & outcomes (our jobs)",
+      "queryLines": [
+        "SELECT t.job_id, ",
+        "j.name AS job_name, ",
+        "t.run_id, ",
+        "t.period_start_time, ",
+        "t.period_end_time, ",
+        "t.result_state, ",
+        "t.termination_code ",
+        "FROM system.lakeflow.job_run_timeline t ",
+        "LEFT JOIN system.lakeflow.jobs j ON t.job_id = j.job_id ",
+        "WHERE t.period_start_time >= current_date() - INTERVAL 2 DAYS ",
+        "AND j.name ILIKE 'remessa%' ",
+        "ORDER BY t.period_start_time DESC "
+      ]
+    },
+    {
+      "name": "ds8_run_counts",
+      "displayName": "Run outcome counts (7d, our jobs)",
+      "queryLines": [
+        "SELECT date(t.period_start_time) AS run_date, ",
+        "t.result_state, ",
+        "COUNT(*) AS runs ",
+        "FROM system.lakeflow.job_run_timeline t ",
+        "LEFT JOIN system.lakeflow.jobs j ON t.job_id = j.job_id ",
+        "WHERE t.period_start_time >= current_date() - INTERVAL 7 DAYS ",
+        "AND t.result_state IS NOT NULL ",
+        "AND j.name ILIKE 'remessa%' ",
+        "GROUP BY date(t.period_start_time), t.result_state ",
+        "ORDER BY run_date DESC "
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "corridor_economics",
+      "displayName": "Corridor Economics",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "p1_title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Remessa — Corridor Economics"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "p1_sub",
+            "multilineTextboxSpec": {
+              "lines": [
+                "Camada semântica governada (`metrics.transactions_metrics`) — mesmos números que Genie e SQL. *Tile do dia mais recente em destaque: é a linha que está \"estranha\".*"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "p1_kpi_vol",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds1b_kpi_today",
+                  "fields": [
+                    {
+                      "name": "total_volume",
+                      "expression": "`total_volume`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "total_volume",
+                  "displayName": "Volume (dia)",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "BRL",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Volume (dia)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "p1_kpi_txn",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds1b_kpi_today",
+                  "fields": [
+                    {
+                      "name": "txn_count",
+                      "expression": "`txn_count`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "txn_count",
+                  "displayName": "Transações (dia)",
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Transações (dia)"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "p1_kpi_appr",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds1b_kpi_today",
+                  "fields": [
+                    {
+                      "name": "approval_rate",
+                      "expression": "`approval_rate`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "approval_rate",
+                  "displayName": "Taxa de aprovação (dia)",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "fixed",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Taxa de aprovação (dia)"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "p1_kpi_cust",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds1b_kpi_today",
+                  "fields": [
+                    {
+                      "name": "active_customers",
+                      "expression": "`active_customers`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "active_customers",
+                  "displayName": "Clientes ativos (dia)",
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Clientes ativos (dia)"
+              }
+            }
+          },
+          "position": {
+            "x": 9,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "p1_h1",
+            "multilineTextboxSpec": {
+              "lines": [
+                "### Volume por corredor (diário, 30d) — a queda/pico do último dia é a anomalia"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "p1_line_vol",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds2_volume_corridor_daily",
+                  "fields": [
+                    {
+                      "name": "transaction_date",
+                      "expression": "`transaction_date`"
+                    },
+                    {
+                      "name": "total_volume",
+                      "expression": "`total_volume`"
+                    },
+                    {
+                      "name": "corridor",
+                      "expression": "`corridor`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "transaction_date",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Data"
+                },
+                "y": {
+                  "fieldName": "total_volume",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Volume (BRL)",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "BRL",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "corridor",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "corridor"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Volume diário por corredor"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 6,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "p1_h2",
+            "multilineTextboxSpec": {
+              "lines": [
+                "### Aprovação por corredor/tipo & tendência de spread FX"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 12,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "p1_bar_appr",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds3_approval_corridor_type",
+                  "fields": [
+                    {
+                      "name": "corridor",
+                      "expression": "`corridor`"
+                    },
+                    {
+                      "name": "approval_rate",
+                      "expression": "`approval_rate`"
+                    },
+                    {
+                      "name": "customer_type",
+                      "expression": "`customer_type`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "corridor",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Corredor"
+                },
+                "y": {
+                  "fieldName": "approval_rate",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Taxa de aprovação",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "fixed",
+                      "places": 1
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "customer_type",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "customer_type"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Aprovação por corredor & tipo de cliente"
+              },
+              "mark": {
+                "layout": "group"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 13,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "p1_line_fx",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds4_fx_spread_month",
+                  "fields": [
+                    {
+                      "name": "transaction_month",
+                      "expression": "`transaction_month`"
+                    },
+                    {
+                      "name": "avg_fx_spread",
+                      "expression": "`avg_fx_spread`"
+                    },
+                    {
+                      "name": "corridor",
+                      "expression": "`corridor`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "transaction_month",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Mês"
+                },
+                "y": {
+                  "fieldName": "avg_fx_spread",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Spread FX médio",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "fixed",
+                      "places": 2
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "corridor",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "corridor"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Spread FX médio por mês"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 13,
+            "width": 6,
+            "height": 6
+          }
+        }
+      ]
+    },
+    {
+      "name": "data_quality_drift",
+      "displayName": "Data Quality & Drift",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "p2_title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Qualidade de Dados & Drift"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "p2_sub",
+            "multilineTextboxSpec": {
+              "lines": [
+                "Lakehouse Monitoring (perfil TimeSeries sobre `gold.fact_transactions`). Drift categórico via `js_distance` (window-over-window). Baseline orgânico ~0.02–0.05."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "p2_drift",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds5_drift",
+                  "fields": [
+                    {
+                      "name": "window_start",
+                      "expression": "`window_start`"
+                    },
+                    {
+                      "name": "column_name",
+                      "expression": "`column_name`"
+                    },
+                    {
+                      "name": "drift_type",
+                      "expression": "`drift_type`"
+                    },
+                    {
+                      "name": "js_distance",
+                      "expression": "`js_distance`"
+                    },
+                    {
+                      "name": "tv_distance",
+                      "expression": "`tv_distance`"
+                    },
+                    {
+                      "name": "l_infinity_distance",
+                      "expression": "`l_infinity_distance`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "window_start",
+                    "displayName": "Janela"
+                  },
+                  {
+                    "fieldName": "column_name",
+                    "displayName": "Coluna"
+                  },
+                  {
+                    "fieldName": "drift_type",
+                    "displayName": "Tipo"
+                  },
+                  {
+                    "fieldName": "js_distance",
+                    "displayName": "JS distance"
+                  },
+                  {
+                    "fieldName": "tv_distance",
+                    "displayName": "TV distance"
+                  },
+                  {
+                    "fieldName": "l_infinity_distance",
+                    "displayName": "L∞ distance"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Colunas com drift significativo (mais recente primeiro)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 12,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "p2_h1",
+            "multilineTextboxSpec": {
+              "lines": [
+                "### Completude da carga — delta de contagem (janela a janela)"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 9,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "p2_line_cnt",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds6_count_delta",
+                  "fields": [
+                    {
+                      "name": "window_start",
+                      "expression": "`window_start`"
+                    },
+                    {
+                      "name": "count_delta",
+                      "expression": "`count_delta`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "window_start",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Janela"
+                },
+                "y": {
+                  "fieldName": "count_delta",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Δ contagem de linhas",
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Delta de contagem por janela (pico = carga anômala)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 10,
+            "width": 12,
+            "height": 5
+          }
+        }
+      ]
+    },
+    {
+      "name": "pipeline_health",
+      "displayName": "Pipeline Health",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "p3_title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Saúde dos Pipelines"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "p3_sub",
+            "multilineTextboxSpec": {
+              "lines": [
+                "`system.lakeflow.job_run_timeline` (join `jobs` por nome). Falhas aparecem como `result_state = 'ERROR'`. A carga noturna quebrada (`remessa_seed_activity` / `forced_failure`) é a linha ERROR."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 1,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "p3_runs",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds7_recent_runs",
+                  "fields": [
+                    {
+                      "name": "job_name",
+                      "expression": "`job_name`"
+                    },
+                    {
+                      "name": "run_id",
+                      "expression": "`run_id`"
+                    },
+                    {
+                      "name": "period_start_time",
+                      "expression": "`period_start_time`"
+                    },
+                    {
+                      "name": "period_end_time",
+                      "expression": "`period_end_time`"
+                    },
+                    {
+                      "name": "result_state",
+                      "expression": "`result_state`"
+                    },
+                    {
+                      "name": "termination_code",
+                      "expression": "`termination_code`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "job_name",
+                    "displayName": "Job"
+                  },
+                  {
+                    "fieldName": "run_id",
+                    "displayName": "Run ID"
+                  },
+                  {
+                    "fieldName": "period_start_time",
+                    "displayName": "Início"
+                  },
+                  {
+                    "fieldName": "period_end_time",
+                    "displayName": "Fim"
+                  },
+                  {
+                    "fieldName": "result_state",
+                    "displayName": "Resultado"
+                  },
+                  {
+                    "fieldName": "termination_code",
+                    "displayName": "Código de término"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Execuções recentes & resultados (2d)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 12,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "p3_h1",
+            "multilineTextboxSpec": {
+              "lines": [
+                "### Contagem de resultados por dia (7d)"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 9,
+            "width": 12,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "p3_bar_counts",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds8_run_counts",
+                  "fields": [
+                    {
+                      "name": "run_date",
+                      "expression": "`run_date`"
+                    },
+                    {
+                      "name": "runs",
+                      "expression": "`runs`"
+                    },
+                    {
+                      "name": "result_state",
+                      "expression": "`result_state`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "run_date",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Dia"
+                },
+                "y": {
+                  "fieldName": "runs",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Execuções",
+                  "format": {
+                    "type": "number",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "result_state",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "result_state"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Execuções por dia & resultado"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 10,
+            "width": 12,
+            "height": 5
+          }
+        }
+      ]
+    }
+  ]
+}

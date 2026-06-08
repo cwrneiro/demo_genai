@@ -1,0 +1,20 @@
+.databricks/
+__pycache__/
+*.pyc
+node_modules/
+dist/
+build/
+.env
+.env.*
+.DS_Store
+*.egg-info/
+.venv/
+mlruns/
+04_app/**/node_modules/
+
+.claude/settings.local.json
+scheduled_tasks.lock
+
+# graphify generated output
+graphify-out/
+pontos.md

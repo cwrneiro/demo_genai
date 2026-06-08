@@ -1,0 +1,18 @@
+# Headless agent backend — runs the MLflow AgentServer, NOT the chat-proxy UI.
+# Databricks Apps listen by default on port 8000; /invocations is the contract.
+command: ["uv", "run", "start-server"]
+
+env:
+  - name: MLFLOW_TRACKING_URI
+    value: "databricks"
+  - name: MLFLOW_REGISTRY_URI
+    value: "databricks-uc"
+  # Tracing ON: TraceInfo (latency/status/session) persists to the experiment via the
+  # control-plane API; span bodies can't upload (no sandbox egress to storage). The
+  # expected upload WARNING is quieted in agent_server/agent.py. Metadata-only traces.
+  - name: ENABLE_MLFLOW_TRACING
+    value: "true"
+  - name: MLFLOW_EXPERIMENT_ID
+    valueFrom: "experiment"
+  # NOTE: intentionally no API_PROXY / CHAT_APP_PORT / CHAT_PROXY_TIMEOUT_SECONDS —
+  # those drive the bundled chat UI proxy, which a headless backend does not run.

@@ -1,0 +1,125 @@
+# =============================================================================
+# Databricks Apps — the two-app agent surface, owned by THIS (root) bundle.
+# -----------------------------------------------------------------------------
+# Consolidated so a single `databricks bundle deploy` provisions jobs + pipeline +
+# BOTH apps + the agent experiment. (The apps previously had their own bundles in
+# 04_app/*; those databricks.yml files were removed to avoid dual ownership.)
+#
+#   • remessa-agent-backend   — headless MLflow AgentServer (/invocations) that HOSTS
+#                               the LangGraph agent.
+#   • remessa-dataops-copilot — AppKit chat UI; calls the backend via AGENT_BACKEND_URL
+#                               (set in its app.yaml — no in-bundle app-URL substitution
+#                               exists, so it's a post-first-deploy value).
+#
+# Genie wiring: the backend resolves its Genie space BY NAME at runtime
+# (agent_server/agent.py), so no `genie_space_id` is needed at deploy and the
+# `genie_space`/`sql_warehouse` SP bindings are dropped. OBO calls (Genie, UC
+# functions, tables, Vector Search) ride on `user_api_scopes` + the end user's UC
+# permissions; the remaining bindings are catalog-based (known at deploy) or
+# SP-as-itself (experiment, serving endpoints).
+# =============================================================================
+resources:
+  experiments:
+    # Production experiment the app-hosted agent logs traces to (and the
+    # remessa_agent_eval job's monitoring targets — see jobs.yml prod_experiment).
+    agent_experiment:
+      name: /Users/${workspace.current_user.userName}/remessa_agent_backend
+
+  apps:
+    # ----------------------------------------------------------------------- #
+    # Headless agent backend — runs the AgentServer, exposes /invocations.
+    # ----------------------------------------------------------------------- #
+    remessa-agent-backend:
+      name: "remessa-agent-backend"
+      description: "Remessa AI — headless data-ops agent backend (MLflow AgentServer, Responses API /invocations)"
+      source_code_path: ../04_app/remessa-agent-backend
+      config:
+        command: ["uv", "run", "start-server"]
+        env:
+          - name: MLFLOW_TRACKING_URI
+            value: "databricks"
+          - name: MLFLOW_REGISTRY_URI
+            value: "databricks-uc"
+          - name: ENABLE_MLFLOW_TRACING
+            value: "true"
+          - name: MLFLOW_EXPERIMENT_ID
+            value_from: "experiment"
+          - name: DEMO_CATALOG
+            value: ${var.catalog}
+          # GENIE_SPACE_ID is omitted — the agent resolves the Genie space by name
+          # ("Remessa Corridor Metrics") at runtime, so no deploy-time id is needed.
+          # GENIE_WAREHOUSE_ID, however, IS required: the agent runs the ops.* UC
+          # functions as `SELECT cat.ops.fn()` via the Statement Execution API (OBO,
+          # `sql` scope), which needs a warehouse id. It's resolved at deploy by the
+          # bundle's `warehouse_id` lookup (databricks.yml, by warehouse_name) — the
+          # warehouse is a deploy prerequisite, so there's no chicken-and-egg. The
+          # ops SQL runs as the END USER, so the user needs CAN_USE on this warehouse.
+          - name: GENIE_WAREHOUSE_ID
+            value: ${var.warehouse_id}
+      user_api_scopes:
+        - sql                                   # Genie SQL + UC function EXECUTE + introspection
+        - dashboards.genie                      # Genie Conversation API
+        - serving.serving-endpoints             # Claude LLM + GTE embedding endpoints
+        - vectorsearch.vector-search-indexes    # Vector Search index query (read)
+        - vectorsearch.vector-search-endpoints  # VS SDK resolves the endpoint before querying
+      resources:
+        # MLflow experiment for tracing (app writes traces as its SP).
+        - name: "experiment"
+          experiment:
+            experiment_id: ${resources.experiments.agent_experiment.id}
+            permission: "CAN_MANAGE"
+        # Serving endpoints (LLM + VS managed embeddings) — no runtime ids needed.
+        - name: "llm"
+          description: "Claude Sonnet supervisor endpoint"
+          serving_endpoint:
+            name: "databricks-claude-sonnet-4-6"
+            permission: "CAN_QUERY"
+        - name: "embeddings"
+          description: "GTE embedding endpoint used by the Vector Search index"
+          serving_endpoint:
+            name: "databricks-gte-large-en"
+            permission: "CAN_QUERY"
+        # NOTE: the agent's UC tools (ops.* FUNCTIONs) and data objects
+        # (docs.kb_index, metrics.transactions_metrics, gold.fact_transactions)
+        # are intentionally NOT bound here. Every tool call runs as the END USER
+        # via OBO — the UI relays the user's token to /invocations and the backend
+        # executes UC functions as `SELECT cat.ops.fn(:params)` (sql scope), queries
+        # the VS index (vectorsearch scopes) and Genie (dashboards.genie scope)
+        # under the caller's own UC permissions. Binding them to the app SP is both
+        # unnecessary (the SP never touches them as itself) AND a deploy-ordering
+        # trap: those objects don't exist until the `remessa_setup` job runs, so
+        # binding them would make this app un-deployable on a clean workspace
+        # (chicken-and-egg: app deploy in Step 1 precedes platform build in Step 2).
+        #
+        # DROPPED for the same OBO reason: genie_space (CAN_RUN) and sql_warehouse
+        # (CAN_USE) — the user's own Genie/warehouse permissions cover them.
+
+    # ----------------------------------------------------------------------- #
+    # Chat UI — calls the backend's /invocations (AGENT_BACKEND_URL in app.yaml).
+    # ----------------------------------------------------------------------- #
+    remessa-dataops-copilot:
+      name: "remessa-dataops-copilot"
+      description: "Remessa AI — copiloto de Data-Ops (AppKit chat UI)"
+      source_code_path: ../04_app/remessa-dataops-copilot
+      # command + env (incl. AGENT_BACKEND_URL, DATABRICKS_SERVING_ENDPOINT_NAME,
+      # LAKEBASE_ENDPOINT) live in the app's app.yaml.
+      #
+      # user_api_scopes MUST be a SUPERSET of the backend's: the UI relays the user's
+      # downscoped token to the backend's /invocations, so the relayed token must
+      # already carry (a superset of) the backend's scopes.
+      user_api_scopes:
+        - sql
+        - dashboards.genie
+        - serving.serving-endpoints
+        - vectorsearch.vector-search-indexes
+        - vectorsearch.vector-search-endpoints
+      resources:
+        # Lakebase Autoscaling `remessa-chat` project (default branch + database).
+        # CAN_CONNECT_AND_CREATE lets the SP own/create the `chat` schema deploy-first.
+        # Injects PGHOST/PGDATABASE/PGUSER/PGPORT/PGSSLMODE; LAKEBASE_ENDPOINT via app.yaml.
+        - name: "postgres"
+          description: "Lakebase chat-history store (chat schema)"
+          postgres:
+            branch: "projects/remessa-chat/branches/production"
+            database: "projects/remessa-chat/branches/production/databases/databricks-postgres"
+            permission: "CAN_CONNECT_AND_CREATE"

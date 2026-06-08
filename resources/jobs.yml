@@ -1,0 +1,220 @@
+# =============================================================================
+# Jobs (serverless).
+#   - remessa_ingestion:    lands synthetic raw data -> triggers SDP medallion.
+#                           Runs the data generation notebook.
+#   - remessa_seed_activity: seeds job/pipeline activity so system.lakeflow /
+#                           monitoring / lineage tables populate with lead time.
+#   - remessa_agent_deploy: (optional, preferred) wraps the agent's MLflow
+#                           databricks.agents.deploy() for reproducibility. Does
+#                           not own the endpoint.
+# =============================================================================
+resources:
+  jobs:
+    # One-click setup, as a PARALLEL multi-task DAG. After `databricks bundle
+    # deploy`, run this job to stand up the whole demo. Each step is its own task
+    # (see setup/*.py) so you watch them complete individually in the Jobs UI, and
+    # the two long, independent poles run concurrently:
+    #   • vector_search (~20-40 min) has no data dependency, so it runs in parallel
+    #     with the entire ingest → monitor branch — the single biggest time win.
+    #   • monitor (~25-40 min) overlaps vector_search instead of waiting behind it.
+    # Each task %pip-installs only what it needs, so nothing is needed on the laptop.
+    #
+    # Two-app architecture: this job builds the PLATFORM (data, governance, agent
+    # tools, Vector Search, Genie, and the @production prompt). The agent itself is
+    # hosted by the `remessa-agent-backend` App and the chat UI by the
+    # `remessa-dataops-copilot` App — each deploys from its own bundle in 04_app/.
+    # So this job does NOT log a UC model or deploy a Model Serving endpoint.
+    #
+    # DAG:
+    #   bootstrap ─┬─► ingest_land ─► ingest_pipeline ─┬─► metric_view ─► genie
+    #              │                                    ├─► monitor ─┬─► ops_drift_tool
+    #              │                                    │            └─► seed
+    #              │                                    └─► dashboard
+    #              ├─► ops_tools
+    #              ├─► vector_search
+    #              └─► register_prompt
+    remessa_setup:
+      name: remessa_setup
+      queue:
+        enabled: true
+      permissions:
+        - level: CAN_MANAGE
+          group_name: users
+      tasks:
+        - task_key: bootstrap
+          notebook_task:
+            notebook_path: ../setup/bootstrap.py
+            base_parameters:
+              catalog: ${var.catalog}
+
+        # ---- data branch -------------------------------------------------------
+        - task_key: ingest_land
+          depends_on: [{task_key: bootstrap}]
+          notebook_task:
+            notebook_path: ../01_data_engineering/01_generate_synthetic_data.py
+            base_parameters:
+              catalog: ${var.catalog}
+        - task_key: ingest_pipeline
+          depends_on: [{task_key: ingest_land}]
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.remessa_medallion.id}
+            full_refresh: true   # idempotent: rebuild streaming tables, don't append
+        - task_key: metric_view
+          depends_on: [{task_key: ingest_pipeline}]
+          notebook_task:
+            notebook_path: ../setup/metric_view.py
+            base_parameters:
+              catalog: ${var.catalog}
+        - task_key: monitor
+          depends_on: [{task_key: ingest_pipeline}]
+          notebook_task:
+            notebook_path: ../setup/monitor.py
+            base_parameters:
+              catalog: ${var.catalog}
+        - task_key: dashboard
+          depends_on: [{task_key: ingest_pipeline}]
+          notebook_task:
+            notebook_path: ../setup/dashboard.py
+            base_parameters:
+              catalog: ${var.catalog}
+              warehouse_name: ${var.warehouse_name}
+        - task_key: ops_drift_tool
+          depends_on: [{task_key: monitor}]
+          notebook_task:
+            notebook_path: ../setup/ops_drift_tool.py
+            base_parameters:
+              catalog: ${var.catalog}
+        - task_key: seed
+          depends_on: [{task_key: monitor}]
+          notebook_task:
+            notebook_path: ../setup/seed.py
+            base_parameters:
+              catalog: ${var.catalog}
+        - task_key: genie
+          depends_on: [{task_key: metric_view}]
+          notebook_task:
+            notebook_path: ../setup/genie.py
+            base_parameters:
+              catalog: ${var.catalog}
+              warehouse_name: ${var.warehouse_name}
+
+        # ---- parallel poles (no data dependency) -------------------------------
+        - task_key: ops_tools
+          depends_on: [{task_key: bootstrap}]
+          notebook_task:
+            notebook_path: ../setup/ops_tools.py
+            base_parameters:
+              catalog: ${var.catalog}
+        - task_key: vector_search
+          depends_on: [{task_key: bootstrap}]
+          notebook_task:
+            notebook_path: ../setup/vector_search.py
+            base_parameters:
+              catalog: ${var.catalog}
+        # Register the @production system prompt the agent-backend App loads at
+        # startup. No UC model is logged and no serving endpoint is deployed — the
+        # agent runs in the `remessa-agent-backend` App (own bundle in 04_app/).
+        - task_key: register_prompt
+          depends_on: [{task_key: bootstrap}]
+          notebook_task:
+            notebook_path: ../setup/register_prompt.py
+            base_parameters:
+              catalog: ${var.catalog}
+
+    remessa_ingestion:
+      name: remessa_ingestion
+      tasks:
+        - task_key: land_synthetic_raw
+          notebook_task:
+            notebook_path: ../01_data_engineering/01_generate_synthetic_data.py
+            base_parameters:
+              catalog: ${var.catalog}
+        - task_key: run_medallion
+          depends_on:
+            - task_key: land_synthetic_raw
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.remessa_medallion.id}
+            # bronze.* and gold.fact_transactions are append-only streaming tables,
+            # and land_synthetic_raw OVERWRITES the raw landing files (new file
+            # paths) every run. full_refresh rebuilds the streaming tables from that
+            # fresh raw instead of appending — so re-running ingestion is idempotent
+            # (exactly one clean ~150K load, never a doubled count).
+            full_refresh: true
+      queue:
+        enabled: true
+      permissions:
+        - level: CAN_VIEW
+          group_name: users
+
+    # Single source of truth for the seed job (governance's JSON is NOT deployed).
+    # Two serverless notebook tasks (spec confirmed by governance):
+    #   1) seed_pipeline_and_drift: injects skewed rows -> pipeline -> gold -> monitor drift.
+    #   2) forced_failure: depends on (1), run_if ALL_DONE; DESIGNED to raise a
+    #      DATA_QUALITY error => a real FAILED run in system.lakeflow (the demo's
+    #      "broken nightly load"). Job-level failure is expected when RUN; defining
+    #      and deploying the job does not run it.
+    # Catalog and workspace-specific runtime ids are passed as task parameters.
+    remessa_seed_activity:
+      name: remessa_seed_activity
+      tasks:
+        - task_key: seed_pipeline_and_drift
+          notebook_task:
+            notebook_path: ../02_governance_observability/seed/seed_activity.py
+            base_parameters:
+              catalog: ${var.catalog}
+              pipeline_id: ${resources.pipelines.remessa_medallion.id}
+              landing_dir: /Volumes/${var.catalog}/raw/landing/transactions
+              drift_rows: "3000"
+              monitored_table_id: ${var.monitored_table_id}
+        - task_key: forced_failure
+          depends_on:
+            - task_key: seed_pipeline_and_drift
+          run_if: ALL_DONE
+          notebook_task:
+            notebook_path: ../02_governance_observability/seed/forced_failure.py
+            base_parameters:
+              catalog: ${var.catalog}
+      permissions:
+        - level: CAN_VIEW
+          group_name: users
+
+    # Eval regression gate. Runs the MLflow 3
+    # eval + monitoring notebook (05) on a schedule: scorers over the canonical
+    # dataset + register_monitoring_scorers() on the agent's production
+    # experiment. Use it to catch quality regressions when the @production prompt
+    # version changes. `prod_experiment` points monitoring at the agent-backend
+    # App's MLflow experiment (where production traces land) — it must match the
+    # backend bundle's `agent_experiment` (same deploying user). Created PAUSED:
+    # unpause after the agent-backend App is deployed.
+    remessa_agent_eval:
+      name: remessa_agent_eval
+      tasks:
+        - task_key: eval_and_monitor
+          notebook_task:
+            notebook_path: ../notebooks/05_mlflow_eval_monitoring.ipynb
+            base_parameters:
+              catalog: ${var.catalog}
+              # Agent-backend App experiment (matches 04_app/remessa-agent-backend
+              # databricks.yml `agent_experiment`). Monitoring scores ~50% of the
+              # production traces that land here.
+              prod_experiment: /Users/${workspace.current_user.userName}/remessa_agent_backend
+      schedule:
+        quartz_cron_expression: "0 0 7 * * ?"
+        timezone_id: America/Sao_Paulo
+        pause_status: PAUSED
+      permissions:
+        - level: CAN_VIEW
+          group_name: users
+
+# Optional agent deployment job wrapper.
+#     remessa_agent_deploy:
+#       name: remessa_agent_deploy
+#       tasks:
+#         - task_key: deploy_agent
+#           notebook_task:
+#             notebook_path: ../03_agent/agent/deploy.py
+#             base_parameters:
+#               catalog: ${var.catalog}
+#       permissions:
+#         - level: CAN_VIEW
+#           group_name: users

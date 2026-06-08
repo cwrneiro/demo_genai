@@ -1,0 +1,55 @@
+# Remessa AI - DataOps Copilot bundle
+bundle:
+  name: remessa-ai-dataops-copilot
+
+variables:
+  catalog:
+    description: Target Unity Catalog
+    default: dataops_catalog
+  llm_endpoint:
+    description: Claude endpoint for the supervisor agent
+    default: databricks-claude-sonnet-4-6
+  warehouse_name:
+    description: >-
+      Name of the serverless SQL warehouse backing the AI/BI dashboard and Genie.
+      The setup tasks resolve its id by this name at runtime.
+    default: Serverless Starter Warehouse
+  warehouse_id:
+    description: SQL warehouse backing the AI/BI dashboard (serverless)
+    lookup:
+      warehouse: Serverless Starter Warehouse
+  monitored_table_id:
+    description: >-
+      UC table id of gold.fact_transactions, used by the seed job to target the
+      Lakehouse Monitor. Workspace-specific runtime id (the monitor is created by
+      02_governance_observability/monitoring/create_monitor.py, not the bundle);
+      override per workspace after the monitor exists.
+    default: "<gold-fact-transactions-table-id>"
+
+include:
+  - resources/*.yml
+
+# Never sync local dev artifacts of the two Apps (node_modules is already
+# .gitignored; these cover the Python backend + stray local state). The committed
+# UI build (`dist/`) IS synced so the app deploys without local Node.
+sync:
+  exclude:
+    - "**/.venv"
+    - "**/__pycache__"
+    - "**/*.db"
+    - "**/mlruns"
+    - "**/.python-version"
+
+targets:
+  dev:
+    default: true
+    # NOTE: `mode: development` is intentionally NOT set. Dev mode prepends a
+    # "[dev <user>]" prefix to every resource name, which would (a) break binding
+    # to the already-live `remessa_medallion` pipeline and (b) break the agent's
+    # ops.pipeline_status('remessa_medallion') tool, which resolves by exact name.
+    # This demo uses fixed, contract-named resources. Dev conveniences we still
+    # want are set explicitly (e.g. `development: true` on the pipeline).
+    workspace:
+      profile: <your-profile>
+    variables:
+      catalog: dataops_catalog

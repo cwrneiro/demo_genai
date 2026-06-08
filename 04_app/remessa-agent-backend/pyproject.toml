@@ -1,0 +1,37 @@
+[project]
+name = "remessa-agent-backend"
+version = "0.1.0"
+description = "Remessa AI — headless data-ops agent backend (MLflow AgentServer on Databricks Apps)"
+# No `readme` field: this app dir has no README.md, and hatchling fails the wheel
+# build on the Apps sandbox if `readme` points at a missing file (the repo's only
+# README is at the root and is intentionally not synced into each app).
+requires-python = ">=3.11"
+dependencies = [
+    "mlflow>=3.10.0",
+    "databricks-langchain>=0.17.0",
+    # langgraph 1.x: databricks-langchain>=0.17 pulls langchain 1.x which requires
+    # langgraph>=1.0. The graph API we use (StateGraph/ToolNode/conditional edges/
+    # astream) is compatible. (The UC-registered model in 03_agent still pins 0.3.4.)
+    "langgraph>=1.1.0",
+    "databricks-vectorsearch",
+    "unitycatalog-ai",
+    "databricks-sdk",
+    # NOTE: databricks-agents is intentionally NOT a dependency. The app doesn't
+    # call agents.deploy() (the app IS the deployment) and the Responses types +
+    # AgentServer come from mlflow. It also pulls a heavy boto3 that timed out on
+    # the Apps pypi proxy. Re-add only if a databricks.agents import is needed.
+    "fastapi>=0.129.0",
+    "uvicorn>=0.41.0",
+    "python-dotenv>=1.2.1",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["agent_server"]
+
+[project.scripts]
+# Headless server entrypoint (used by app.yaml / databricks.yml command).
+start-server = "agent_server.start_server:main"

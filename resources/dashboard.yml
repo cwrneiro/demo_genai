@@ -1,0 +1,17 @@
+# =============================================================================
+# AI/BI Lakeview dashboard - Remessa Corridor Economics + DataOps Health.
+# -----------------------------------------------------------------------------
+# Datasets:
+#   1. Corridor economics  -> metrics.transactions_metrics (MEASURE() over metric view)
+#   2. Data-quality / drift -> monitoring.fact_transactions_drift_metrics
+#   3. Pipeline health      -> system.lakeflow.job_run_timeline
+#
+# The dashboard is NOT a bundle resource. Its source `remessa_ops.lvdash.json`
+# pins the catalog literally, and bundle variables are not substituted inside the
+# dashboard JSON. Instead, the setup job's `dashboard` task (setup/dashboard.py)
+# authors the dashboard via the Lakeview API with YOUR catalog substituted, so it
+# works for any catalog name. The .lvdash.json file is still synced with the bundle
+# (the task reads it as a template). This keeps a single source of truth and avoids
+# a manual find/replace.
+# =============================================================================
+# (intentionally not defined — the dashboard is created by setup/dashboard.py)
